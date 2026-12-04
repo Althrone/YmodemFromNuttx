@@ -29,6 +29,8 @@
 
 #include <stddef.h>
 
+#include "ymodem_port.h"
+
 /****************************************************************************
  * Pre-processor Definitions
  ****************************************************************************/
@@ -65,7 +67,12 @@ struct ymodem_ctx_s
 
   /* Private data */
 
+  #if YMODEM_USE_HEAP
   FAR uint8_t *header;
+  #else
+  FAR uint8_t header[3+YMODEM_PACKET_1K_SIZE+2];
+  #endif
+
 #ifdef CONFIG_SYSTEM_YMODEM_DEBUG_FILEPATH
   int debug_fd;
 #endif

@@ -26,32 +26,33 @@
 
 #include <errno.h>
 #include <stdio.h>
-#include <fcntl.h>
-#include <unistd.h>
+// #include <fcntl.h>
+// #include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
-#include <termios.h>
+// #include <termios.h>
 
-#include <nuttx/crc16.h>
+// #include <nuttx/crc16.h>
 
 #include "ymodem.h"
+#include <inttypes.h>
 
 /****************************************************************************
  * Pre-processor Definitions
  ****************************************************************************/
 
-#ifdef CONFIG_SYSTEM_YMODEM_DEBUG_FILEPATH
-#  define ymodem_debug(...) \
-  do \
-    { \
-      dprintf(ctx->debug_fd, ##__VA_ARGS__); \
-      fsync(ctx->debug_fd); \
-    } \
-  while(0)
+// #ifdef CONFIG_SYSTEM_YMODEM_DEBUG_FILEPATH
+// #  define ymodem_debug(...) \
+//   do \
+//     { \
+//       dprintf(ctx->debug_fd, ##__VA_ARGS__); \
+//       fsync(ctx->debug_fd); \
+//     } \
+//   while(0)
 
-#else
-#  define ymodem_debug(...)
-#endif
+// #else
+// #  define ymodem_debug(...)
+// #endif
 
 #define SOH           0x01  /* Start of 128-byte data packet */
 #define STX           0x02  /* Start of 1024-byte data packet */
@@ -60,7 +61,20 @@
 #define ACK           0x06  /* Acknowledge */
 #define NAK           0x15  /* Negative acknowledge */
 #define CAN           0x18  /* Two of these in succession aborts transfer */
+#ifdef CRC
+#  undef CRC            /* 与 STM32 HAL 的 CRC 外设宏冲突 */
+#endif
 #define CRC           0x43  /* 'C' == 0x43, request 16-bit CRC */
+
+#define TCIFLUSH  0
+#define TCOFLUSH  1
+#define TCIOFLUSH 2
+
+#define read(fd, buf, n)   ymodem_port_read(fd, buf, n)
+#define write(fd, buf, n)  ymodem_port_write(fd, buf, n)
+#define tcflush(fd, q)     ymodem_port_tcflush()
+
+extern uint16_t crc16xmodem(FAR const uint8_t *src, size_t len);
 
 /****************************************************************************
  * Private Functions
@@ -71,14 +85,14 @@ static int ymodem_recv_buffer(FAR struct ymodem_ctx_s *ctx, FAR uint8_t *buf,
 {
   size_t i = 0;
 
-  ymodem_debug("recv buffer data, read size is %zu\n", size);
+  ymodem_debug("recv buffer data, read size is %u\n", size);
   while (i < size)
     {
       ssize_t ret = read(ctx->recvfd, buf + i, size - i);
 
       if (ret >= 0)
         {
-          ymodem_debug("recv buffer data, size %zd\n", ret);
+          ymodem_debug("recv buffer data, size %d\n", ret);
           i += ret;
         }
       else
@@ -96,14 +110,14 @@ static int ymodem_send_buffer(FAR struct ymodem_ctx_s *ctx,
 {
   size_t i = 0;
 
-  ymodem_debug("send buffer data, write size is %zu\n", size);
+  ymodem_debug("send buffer data, write size is %u\n", size);
   while (i < size)
     {
       ssize_t ret = write(ctx->sendfd, buf + i, size - i);
 
       if (ret >= 0)
         {
-          ymodem_debug("send buffer data, size %zd\n", ret);
+          ymodem_debug("send buffer data, size %d\n", ret);
           i += ret;
         }
       else
@@ -268,7 +282,7 @@ recv_packet:
       strlcpy(ctx->file_name, str, PATH_MAX);
       str += strlen(str) + 1;
       ctx->file_length = atoi(str);
-      ymodem_debug("recv_file: new file %s(%zu) start\n", ctx->file_name,
+      ymodem_debug("recv_file: new file %s(%u) start\n", ctx->file_name,
                    ctx->file_length);
       ret = ctx->packet_handler(ctx);
       if (ret < 0)
@@ -368,9 +382,9 @@ send_start:
       goto send_last;
     }
 
-  ymodem_debug("sendfile filename:%s filelength:%zu\n",
+  ymodem_debug("sendfile filename:%s filelength:%u\n",
                ctx->file_name, ctx->file_length);
-  sprintf((FAR char *)ctx->data, "%s%c%zu", ctx->file_name,
+  sprintf((FAR char *)ctx->data, "%s%c%u", ctx->file_name,
           '\0', ctx->file_length);
   ctx->header[0] = SOH;
   ctx->header[1] = 0x00;
@@ -432,7 +446,7 @@ send_packet:
       ctx->packet_size = ctx->custom_size;
     }
 
-  ymodem_debug("packet_size is %zu\n", ctx->packet_size);
+  ymodem_debug("packet_size is %u\n", ctx->packet_size);
   ctx->header[1]++;
   ctx->header[2]--;
   ret = ctx->packet_handler(ctx);
@@ -475,7 +489,7 @@ send_packet_again:
 
   if (ctx->file_length != 0)
     {
-      ymodem_debug("The remain bytes sent are %zu\n", ctx->file_length);
+      ymodem_debug("The remain bytes sent are %u\n", ctx->file_length);
       goto send_packet;
     }
 
@@ -556,8 +570,10 @@ send_last_again:
 
 int ymodem_recv(FAR struct ymodem_ctx_s *ctx)
 {
+  #if YMODEM_USE_TERMIOS
   struct termios saveterm;
   struct termios term;
+  #endif
   int ret;
 
   if (ctx == NULL || ctx->packet_handler == NULL)
@@ -565,6 +581,7 @@ int ymodem_recv(FAR struct ymodem_ctx_s *ctx)
       return -EINVAL;
     }
 
+  #if YMODEM_USE_HEAP
   if (ctx->custom_size != 0)
     {
       ctx->header = calloc(1, 3 + ctx->custom_size + 2);
@@ -578,6 +595,7 @@ int ymodem_recv(FAR struct ymodem_ctx_s *ctx)
     {
       return -ENOMEM;
     }
+  #endif
 
   ctx->data = ctx->header + 3;
 #ifdef CONFIG_SYSTEM_YMODEM_DEBUG_FILEPATH
@@ -590,28 +608,36 @@ int ymodem_recv(FAR struct ymodem_ctx_s *ctx)
     }
 #endif
 
+  #if YMODEM_USE_TERMIOS
   tcgetattr(ctx->recvfd, &term);
   memcpy(&saveterm, &term, sizeof(struct termios));
   cfmakeraw(&term);
   term.c_cc[VTIME] = ctx->interval;
   term.c_cc[VMIN] = 255;
   tcsetattr(ctx->recvfd, TCSANOW, &term);
+  #endif
 
   ret = ymodem_recv_file(ctx);
 
+  #if YMODEM_USE_TERMIOS
   tcsetattr(ctx->recvfd, TCSANOW, &saveterm);
+  #endif
 #ifdef CONFIG_SYSTEM_YMODEM_DEBUG_FILEPATH
   close(ctx->debug_fd);
 #endif
 
+  #if YMODEM_USE_HEAP
   free(ctx->header);
+  #endif
   return ret;
 }
 
 int ymodem_send(FAR struct ymodem_ctx_s *ctx)
 {
+  #if YMODEM_USE_TERMIOS
   struct termios saveterm;
   struct termios term;
+  #endif
   int ret;
 
   if (ctx == NULL || ctx->packet_handler == NULL)
@@ -619,6 +645,7 @@ int ymodem_send(FAR struct ymodem_ctx_s *ctx)
       return -EINVAL;
     }
 
+  #if YMODEM_USE_HEAP
   if (ctx->custom_size != 0)
     {
       ctx->header = calloc(1, 3 + ctx->custom_size + 2);
@@ -632,6 +659,7 @@ int ymodem_send(FAR struct ymodem_ctx_s *ctx)
     {
       return -ENOMEM;
     }
+  #endif
 
   ctx->data = ctx->header + 3;
 #ifdef CONFIG_SYSTEM_YMODEM_DEBUG_FILEPATH
@@ -644,10 +672,12 @@ int ymodem_send(FAR struct ymodem_ctx_s *ctx)
     }
 #endif
 
+  #if YMODEM_USE_TERMIOS
   tcgetattr(ctx->recvfd, &term);
   memcpy(&saveterm, &term, sizeof(struct termios));
   cfmakeraw(&term);
   tcsetattr(ctx->recvfd, TCSANOW, &term);
+  #endif
 
   ret = ymodem_send_file(ctx);
   if (ret < 0)
@@ -655,11 +685,15 @@ int ymodem_send(FAR struct ymodem_ctx_s *ctx)
       ymodem_debug("ymodem send file error, ret:%d\n", ret);
     }
 
+  #if YMODEM_USE_TERMIOS
   tcsetattr(ctx->recvfd, TCSANOW, &saveterm);
+  #endif
 #ifdef CONFIG_SYSTEM_YMODEM_DEBUG_FILEPATH
   close(ctx->debug_fd);
 #endif
 
+  #if YMODEM_USE_HEAP
   free(ctx->header);
+  #endif
   return ret;
 }

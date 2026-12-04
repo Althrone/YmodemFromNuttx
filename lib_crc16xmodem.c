@@ -38,10 +38,12 @@
  * Included Files
  ************************************************************************************************/
 
-#include <sys/types.h>
-#include <stdint.h>
+// #include <sys/types.h>
+// #include <stdint.h>
 
-#include <nuttx/crc16.h>
+// #include <nuttx/crc16.h>
+
+#include "ymodem.h"
 
 /************************************************************************************************
  * Private Data
